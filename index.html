@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support Backlog Dashboard</title>
+<style>
+/* ── palette tokens (reference palette, validated) ── */
+:root {
+  --surface-1:#fcfcfb; --surface-page:#f5f5f3;
+  --text-1:#0b0b0b; --text-2:#52514e; --text-muted:#898781;
+  --grid:#e1e0d9; --axis:#c3c2b7; --border:rgba(11,11,11,0.10);
+  --s1:#2a78d6; --s2:#008300; --s3:#e87ba4; --s4:#eda100;
+  --s5:#1baf7a; --s6:#eb6834; --s7:#4a3aa7; --s8:#e34948;
+  --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --critical:#d03b3b;
+}
+[data-theme="dark"] {
+  --surface-1:#1a1a19; --surface-page:#0d0d0d;
+  --text-1:#f0f0ee; --text-2:#c3c2b7; --text-muted:#898781;
+  --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,0.10);
+  --s1:#3987e5; --s2:#1db81d; --s3:#d55181; --s4:#c98500;
+  --s5:#199e70; --s6:#d95926; --s7:#9085e9; --s8:#e66767;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--surface-page);color:var(--text-1);font-size:14px;line-height:1.4;min-height:100vh}
+
+/* ── upload screen ── */
+#upload-screen{position:fixed;inset:0;background:var(--surface-page);z-index:100;display:flex;align-items:center;justify-content:center}
+#upload-screen.hidden{display:none}
+.upload-card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:48px 56px;text-align:center;max-width:520px;width:90%}
+.upload-card h1{font-size:22px;font-weight:700;margin-bottom:6px}
+.upload-card p{color:var(--text-2);font-size:13px;margin-bottom:28px}
+.drop-zone{border:2px dashed var(--grid);border-radius:10px;padding:36px 24px;cursor:pointer;transition:border-color .15s,background .15s;position:relative}
+.drop-zone:hover,.drop-zone.drag-over{border-color:var(--s1);background:rgba(42,120,214,0.04)}
+.drop-zone input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer}
+.drop-zone .icon{font-size:36px;margin-bottom:12px;opacity:.5}
+.drop-zone .dz-text{font-size:14px;font-weight:600;margin-bottom:4px}
+.drop-zone .dz-sub{font-size:12px;color:var(--text-muted)}
+.upload-hint{margin-top:18px;font-size:11px;color:var(--text-muted);line-height:1.6}
+.upload-error{margin-top:14px;color:var(--critical);font-size:12px;font-weight:600;display:none}
+.upload-error.visible{display:block}
+.last-loaded-note{margin-top:20px;font-size:12px;color:var(--text-2);border-top:1px solid var(--grid);padding-top:16px}
+.btn{display:inline-block;padding:8px 16px;background:var(--s1);color:#fff;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;text-align:center}
+.btn:hover{filter:brightness(.9)}
+.btn-outline{background:transparent;color:var(--s1);border:1px solid var(--s1)}
+.btn-outline:hover{background:rgba(42,120,214,0.06)}
+
+/* ── dashboard layout ── */
+#dashboard{display:none}
+#dashboard.visible{display:block}
+.page{max-width:1400px;margin:0 auto;padding:20px}
+.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:10px}
+.topbar h1{font-size:18px;font-weight:600}
+.topbar .meta{font-size:12px;color:var(--text-2);margin-top:2px}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.controls select,.controls button{font-size:12px;padding:4px 8px;border:1px solid var(--grid);background:var(--surface-1);color:var(--text-1);border-radius:4px;cursor:pointer}
+.controls select:hover,.controls button:hover{border-color:var(--s1)}
+
+/* ── KPI row ── */
+.kpi-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px}
+.kpi{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:14px 16px}
+.kpi .label{font-size:11px;color:var(--text-2);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px}
+.kpi .value{font-size:28px;font-weight:700;line-height:1}
+.kpi .sub{font-size:11px;color:var(--text-muted);margin-top:4px}
+.kpi.alert .value{color:var(--critical)}
+.kpi.warn .value{color:var(--s6)}
+
+/* ── chart grid ── */
+.chart-grid{display:grid;gap:14px}
+.row-2{grid-template-columns:1fr 1fr}
+.row-3{grid-template-columns:1fr 1fr 1fr}
+.row-full{grid-template-columns:1fr}
+@media(max-width:900px){.row-2,.row-3{grid-template-columns:1fr}}
+
+/* ── chart card ── */
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:16px}
+.card-title{font-size:12px;font-weight:600;color:var(--text-2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px}
+
+/* ── SVG charts ── */
+svg{overflow:visible;display:block}
+.grid-line{stroke:var(--grid);stroke-width:1}
+.axis-line{stroke:var(--axis);stroke-width:1}
+.axis-tick{fill:var(--text-muted);font-size:11px;font-variant-numeric:tabular-nums}
+.bar-label{fill:var(--text-2);font-size:10px;font-variant-numeric:tabular-nums}
+.bar{rx:4;ry:4}
+.bar:hover{filter:brightness(.88)}
+.seg:hover{filter:brightness(.88);cursor:pointer}
+
+/* ── tooltip ── */
+.tooltip{position:fixed;background:var(--surface-1);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;box-shadow:0 2px 8px rgba(0,0,0,.15);z-index:200;max-width:260px;color:var(--text-1)}
+.tooltip .tt-title{font-weight:600;margin-bottom:4px;font-size:11px}
+.tooltip .tt-row{display:flex;justify-content:space-between;gap:16px}
+.tooltip .tt-val{font-variant-numeric:tabular-nums;font-weight:600}
+
+/* ── table ── */
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);text-align:left;padding:4px 8px;border-bottom:1px solid var(--grid);white-space:nowrap}
+td{padding:5px 8px;border-bottom:1px solid var(--grid);color:var(--text-1);white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:var(--surface-page)}
+.badge{display:inline-block;font-size:10px;font-weight:600;padding:2px 6px;border-radius:3px;color:#fff}
+.badge-l1{background:var(--critical)}
+.badge-l2{background:var(--s6)}
+.badge-l3{background:var(--s4);color:#000}
+.badge-l4{background:var(--text-muted)}
+.badge-nmi{background:var(--s4);color:#000}
+.badge-sol{background:var(--s2)}
+.badge-wkng{background:var(--s1)}
+.badge-call{background:var(--s7)}
+
+/* ── legend ── */
+.legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.leg-item{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-2)}
+.leg-swatch{width:10px;height:10px;border-radius:2px;flex-shrink:0}
+
+/* ── risk dot ── */
+.risk-dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.r-critical{background:var(--critical)}
+.r-high{background:var(--s6)}
+.r-med{background:var(--s4)}
+
+/* ── section divider ── */
+.section-head{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted);margin:22px 0 10px;padding-bottom:4px;border-bottom:1px solid var(--grid)}
+
+/* ── heat cell ── */
+.heat-cell{font-size:10px;font-variant-numeric:tabular-nums;text-align:center;padding:3px 4px;border-radius:2px}
+
+/* ── engineer table ── */
+.over{color:var(--critical);font-weight:700}
+
+/* ── scrollable table ── */
+.tbl-scroll{max-height:360px;overflow-y:auto}
+.tbl-scroll table{width:100%}
+.tbl-scroll thead th{position:sticky;top:0;background:var(--surface-1);z-index:2}
+</style>
+</head>
+<body data-palette="#2a78d6,#008300,#e87ba4,#eda100,#1baf7a,#eb6834,#4a3aa7,#e34948" data-mode="light">
+
+<!-- ── Upload screen ────────────────────────────────── -->
+<div id="upload-screen">
+  <div class="upload-card">
+    <h1>Support Backlog Dashboard</h1>
+    <p>Industry Cloud · Salesforce Case Analytics</p>
+    <div class="drop-zone" id="drop-zone">
+      <input type="file" id="file-input" accept=".csv,.txt">
+      <div class="icon">📂</div>
+      <div class="dz-text">Drop your Case Details CSV here</div>
+      <div class="dz-sub">or click to browse</div>
+    </div>
+    <div class="upload-hint">
+      Export from Salesforce → <strong>Case Details (1).csv</strong><br>
+      UTF-16 and UTF-8 tab-delimited exports both supported.<br>
+      Your data stays in your browser — nothing is uploaded.
+    </div>
+    <div class="upload-error" id="upload-error"></div>
+    <div class="last-loaded-note" id="last-loaded-note" style="display:none"></div>
+  </div>
+</div>
+
+<!-- ── Dashboard ────────────────────────────────────── -->
+<div id="dashboard">
+<div class="page">
+  <div class="topbar">
+    <div>
+      <h1>Support Backlog Dashboard</h1>
+      <div class="meta" id="dash-meta">Industry Cloud · <span id="total-shown">0</span> cases · <span id="loaded-at"></span></div>
+    </div>
+    <div class="controls">
+      <select id="f-manager"><option value="">All Managers</option></select>
+      <select id="f-sev"><option value="">All Severities</option></select>
+      <select id="f-product"><option value="">All Products</option></select>
+      <select id="f-status"><option value="">All Statuses</option></select>
+      <button onclick="clearFilters()">Clear Filters</button>
+      <button onclick="showUploadScreen()" title="Load a new CSV export">Refresh Data</button>
+      <button id="theme-btn" onclick="toggleTheme()">Dark</button>
+    </div>
+  </div>
+
+  <!-- KPI row -->
+  <div class="kpi-row" id="kpi-row"></div>
+
+  <!-- Age & Severity -->
+  <div class="section-head">Age &amp; Severity Distribution</div>
+  <div class="chart-grid row-2" style="margin-bottom:14px">
+    <div class="card">
+      <div class="card-title">Cases by Age Bucket</div>
+      <div id="age-bar-chart"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Severity Mix</div>
+      <div id="sev-bar-chart"></div>
+    </div>
+  </div>
+
+  <!-- Products -->
+  <div class="section-head">Product Area Breakdown</div>
+  <div class="chart-grid row-full" style="margin-bottom:14px">
+    <div class="card">
+      <div class="card-title">Top 14 Products — Case Count &amp; Avg Age</div>
+      <div id="product-chart"></div>
+    </div>
+  </div>
+
+  <!-- Status & Accounts -->
+  <div class="section-head">Case Status &amp; Closure Risk</div>
+  <div class="chart-grid row-2" style="margin-bottom:14px">
+    <div class="card">
+      <div class="card-title">Status Distribution by Age Bucket</div>
+      <div id="status-stacked"></div>
+      <div class="legend" id="status-legend"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Top 12 Accounts by Case Volume</div>
+      <div id="account-chart"></div>
+    </div>
+  </div>
+
+  <!-- Engineer table -->
+  <div class="section-head">Engineer-Level Backlog</div>
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-title">All Engineers — Caseload &amp; Age Risk</div>
+    <div class="tbl-wrap tbl-scroll" id="eng-table"></div>
+  </div>
+
+  <!-- Watchlist -->
+  <div class="section-head">Watchlist — Aged &amp; Critical Cases</div>
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-title">Cases &gt;18 Days or L1 Critical (sorted by risk score)</div>
+    <div class="tbl-wrap tbl-scroll" id="watchlist-table"></div>
+  </div>
+
+  <!-- Heatmap -->
+  <div class="section-head">Top Account Heatmap — Cases by Severity</div>
+  <div class="card" style="margin-bottom:20px">
+    <div class="card-title">Top 12 Accounts × Severity (cell = case count)</div>
+    <div id="heat-table" class="tbl-wrap"></div>
+  </div>
+</div>
+</div>
+
+<!-- tooltip -->
+<div id="tt" class="tooltip"></div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+let RAW = [];
+let loadedAt = null;
+let theme = 'light';
+let filters = {manager:'', sev:'', product:'', status:''};
+
+// ── CSV Parsing ────────────────────────────────────────────────────────────
+const PRODUCT_SHORT = {
+  'Industry-Life Sciences':'Life Sciences',
+  'Industry-CPQ / Order Management / Digital Commerce':'CPQ / OM',
+  'Industry-Omnistudio':'OmniStudio',
+  'Industry-Retail and Consumer Goods':'Retail & CG',
+  'Revenue Cloud (Core)-Configurator':'RC-Configurator',
+  'Revenue-Salesforce CPQ':'Salesforce CPQ',
+  'Industry-Loyalty Management':'Loyalty Mgmt',
+  'Revenue Cloud (Core)-Transaction Management':'RC-Transaction',
+  'Industry-Document Generation':'Doc Generation',
+  'Industry-Health Cloud':'Health Cloud',
+  'Industry-Communication Cloud':'Comm Cloud',
+  'Industry-Financial Services':'Financial Services',
+  'Revenue-Salesforce Billing':'SF Billing',
+  'Revenue Cloud (Core)-Price Management':'RC-Price Mgmt',
+  'Revenue Cloud (Core)-Usage & Ratings':'RC-Usage',
+  'Revenue Cloud (Core)-Billing & Invoicing':'RC-Billing',
+  'Industry-Education Cloud':'Education Cloud',
+  'Revenue Cloud (Core)-Product Catalog Management':'RC-Product Catalog',
+  'Revenue-Document Generation':'Rev-Doc Gen',
+  'Industry-CRM Analytics':'CRM Analytics',
+  'Industry-Public Sector Solutions':'Public Sector',
+  'Revenue-CPQ Developer Support':'CPQ Dev Support',
+  'Industry-Net Zero Cloud':'Net Zero Cloud',
+  'Industry-Automotive Cloud':'Automotive Cloud',
+  'Industry-Manufacturing Cloud':'Manufacturing Cloud',
+  'Industry-Nonprofit Cloud':'Nonprofit Cloud',
+};
+
+function productShort(full) {
+  if (!full) return 'Unknown';
+  if (PRODUCT_SHORT[full]) return PRODUCT_SHORT[full];
+  let s = full.replace(/^Industry-/, '').replace(/^Revenue Cloud \(Core\)-/, 'RC-').replace(/^Revenue-/, 'Rev-');
+  return s.length > 22 ? s.slice(0, 20) + '…' : s;
+}
+
+function normSev(s) {
+  if (!s) return 'L4 Medium';
+  s = s.trim();
+  if (/critical|^1[\s\-]/i.test(s) || s === 'L1 Critical') return 'L1 Critical';
+  if (/urgent|^2[\s\-]/i.test(s) || s === 'L2 Urgent') return 'L2 Urgent';
+  if (/high|^3[\s\-]/i.test(s) || s === 'L3 High') return 'L3 High';
+  return 'L4 Medium';
+}
+
+function normMgr(s) {
+  if (!s) return '';
+  s = s.trim();
+  // "Bhagat M" (no trailing period) → "Bhagat M."
+  if (/\s[A-Z]$/.test(s)) s += '.';
+  return s;
+}
+
+function ageBucket(age) {
+  if (age <= 7) return '0–7d';
+  if (age <= 14) return '8–14d';
+  if (age <= 30) return '15–30d';
+  if (age <= 60) return '31–60d';
+  if (age <= 90) return '61–90d';
+  return '>90d';
+}
+
+function parseCSV(text) {
+  // Remove BOM
+  let content = text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
+  const lines = content.split('\n');
+
+  // Find first non-empty line as header
+  let hi = 0;
+  while (hi < lines.length && !lines[hi].trim()) hi++;
+  if (hi >= lines.length) return [];
+
+  const rawHeaders = lines[hi].replace(/\r$/, '').split('\t');
+  // Build colMap: first occurrence of each column name wins
+  const colMap = {};
+  rawHeaders.forEach((h, i) => {
+    const k = h.trim();
+    if (k && !(k in colMap)) colMap[k] = i;
+  });
+
+  if (!('Case Num' in colMap)) return null; // unrecognized format
+
+  const cases = [];
+  for (let i = hi + 1; i < lines.length; i++) {
+    const raw = lines[i].replace(/\r$/, '');
+    if (!raw.trim()) continue;
+    const cells = raw.split('\t');
+    const sno = (cells[colMap['S No']] || '').trim();
+    if (sno === 'Total' || !sno) continue;
+
+    const caseNum = (cells[colMap['Case Num']] || '').trim();
+    if (!caseNum) continue;
+
+    const ageRaw = (cells[colMap['Age Dys']] || '').trim().replace(/,/g, '');
+    const age = parseInt(ageRaw, 10);
+    if (isNaN(age) || age > 3650) continue; // skip Total row (comma-formatted sum) and any garbage
+
+    const product = (cells[colMap['Product Topic Name']] || '').trim();
+    const manager = normMgr((cells[colMap['Case Own Manager Nm']] || '').trim());
+    const severity = normSev((cells[colMap['Initial Case Severity']] || '').trim());
+    const status = (cells[colMap['Case Status Nm']] || '').trim();
+    const engineer = (cells[colMap['Case Own Nm']] || '').trim();
+    const account = (cells[colMap['Account Nm']] || '').trim();
+    const entitlement = (cells[colMap['Entitlement']] || '').trim();
+    const aov = (cells[colMap['AOV Band (In $)']] || '').trim();
+    const origin = (cells[colMap['Case Origin Nm']] || '').trim();
+    const swarmed = (cells[colMap['Swarmed']] || '').trim() === 'Yes';
+    const bug = (cells[colMap['Bug/Investigation Case?']] || '').trim() === 'Yes';
+    const openDt = (cells[colMap['Open Dt']] || '').trim();
+
+    cases.push({
+      id: caseNum,
+      engineer, manager, account, product,
+      product_short: productShort(product),
+      severity, status, age,
+      age_bucket: ageBucket(age),
+      swarmed, bug, entitlement, aov, origin, openDt,
+    });
+  }
+  return cases;
+}
+
+function loadFile(file) {
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const buf = e.target.result;
+    const bom = new Uint8Array(buf, 0, 3);
+    let encoding = 'utf-8';
+    if (bom[0] === 0xFF && bom[1] === 0xFE) encoding = 'utf-16le';
+    else if (bom[0] === 0xFE && bom[1] === 0xFF) encoding = 'utf-16be';
+
+    let text;
+    try {
+      const decoder = new TextDecoder(encoding);
+      text = decoder.decode(buf);
+      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    } catch(err) {
+      showUploadError('Could not decode file. Try saving as UTF-8 CSV from Excel first.');
+      return;
+    }
+
+    const cases = parseCSV(text);
+    if (cases === null) {
+      showUploadError('Unrecognized format — expected a tab-delimited Salesforce Case Details export with a "Case Num" column.');
+      return;
+    }
+    if (cases.length === 0) {
+      showUploadError('No cases found in this file. Check that the export contains case rows.');
+      return;
+    }
+
+    RAW = cases;
+    loadedAt = new Date();
+    try {
+      localStorage.setItem('backlog_data', JSON.stringify({v: DATA_VERSION, cases: RAW, loadedAt: loadedAt.getTime()}));
+    } catch(e) {/* storage full — ignore */}
+    initDashboard();
+  };
+  reader.onerror = function() {
+    showUploadError('Failed to read the file. Try again.');
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// ── Upload Screen ──────────────────────────────────────────────────────────
+function showUploadError(msg) {
+  const el = document.getElementById('upload-error');
+  el.textContent = msg;
+  el.classList.add('visible');
+}
+
+function showUploadScreen() {
+  document.getElementById('upload-error').classList.remove('visible');
+  document.getElementById('upload-screen').classList.remove('hidden');
+  document.getElementById('dashboard').classList.remove('visible');
+  document.body.removeAttribute('data-theme');
+  document.getElementById('theme-btn').textContent = 'Dark';
+  theme = 'light';
+
+  // Show "last loaded" hint if localStorage has data
+  const saved = tryLoadSaved();
+  const note = document.getElementById('last-loaded-note');
+  if (saved) {
+    const dt = new Date(saved.loadedAt);
+    note.innerHTML = `Previously loaded <strong>${saved.cases.length} cases</strong> on ${fmtDate(dt)} at ${fmtTime(dt)}. <br><button class="btn btn-outline" style="margin-top:10px;font-size:12px" onclick="restoreSaved()">Use last loaded data</button>`;
+    note.style.display = 'block';
+  } else {
+    note.style.display = 'none';
+  }
+}
+
+function tryLoadSaved() {
+  try {
+    const s = localStorage.getItem('backlog_data');
+    if (!s) return null;
+    return JSON.parse(s);
+  } catch(e) { return null; }
+}
+
+function restoreSaved() {
+  const saved = tryLoadSaved();
+  if (!saved) return;
+  RAW = saved.cases;
+  loadedAt = new Date(saved.loadedAt);
+  initDashboard();
+}
+
+// ── Drag & Drop ────────────────────────────────────────────────────────────
+(function setupDnD(){
+  const zone = document.getElementById('drop-zone');
+  const input = document.getElementById('file-input');
+
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    const f = e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+  input.addEventListener('change', e => {
+    if (e.target.files[0]) loadFile(e.target.files[0]);
+  });
+
+  // Also allow drop anywhere on the page while dashboard is showing
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+})();
+
+// ── Dashboard init ─────────────────────────────────────────────────────────
+function initDashboard() {
+  document.getElementById('upload-screen').classList.add('hidden');
+  document.getElementById('dashboard').classList.add('visible');
+  document.getElementById('loaded-at').textContent = 'Loaded ' + fmtDate(loadedAt) + ' ' + fmtTime(loadedAt);
+  populateFilters();
+  filters = {manager:'', sev:'', product:'', status:''};
+  document.getElementById('f-manager').value = '';
+  document.getElementById('f-sev').value = '';
+  document.getElementById('f-product').value = '';
+  document.getElementById('f-status').value = '';
+  renderAll();
+}
+
+// ── Date utils ─────────────────────────────────────────────────────────────
+function fmtDate(d) {
+  return d.toLocaleDateString('en-GB', {day:'2-digit', month:'short', year:'numeric'});
+}
+function fmtTime(d) {
+  return d.toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
+}
+
+// ── Filter state ────────────────────────────────────────────────────────────
+function filtered() {
+  return RAW.filter(c => {
+    if (filters.manager && c.manager !== filters.manager) return false;
+    if (filters.sev && c.severity !== filters.sev) return false;
+    if (filters.product && c.product_short !== filters.product) return false;
+    if (filters.status && c.status !== filters.status) return false;
+    return true;
+  });
+}
+
+function clearFilters() {
+  filters = {manager:'', sev:'', product:'', status:''};
+  ['f-manager','f-sev','f-product','f-status'].forEach(id => document.getElementById(id).value = '');
+  renderAll();
+}
+
+function toggleTheme() {
+  theme = theme === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', theme);
+  document.getElementById('theme-btn').textContent = theme === 'light' ? 'Dark' : 'Light';
+  renderAll();
+}
+
+// ── Tooltip ────────────────────────────────────────────────────────────────
+const TT = document.getElementById('tt');
+function showTT(e, html) {
+  TT.innerHTML = html;
+  TT.style.opacity = '1';
+  positionTT(e);
+}
+function hideTT() { TT.style.opacity = '0'; }
+function positionTT(e) {
+  const x = e.clientX + 14, y = e.clientY - 10;
+  TT.style.left = Math.min(x, window.innerWidth - 270) + 'px';
+  TT.style.top = Math.max(0, y) + 'px';
+}
+document.addEventListener('mousemove', e => { if (TT.style.opacity !== '0') positionTT(e); });
+
+// ── SVG helpers ────────────────────────────────────────────────────────────
+function svgOpen(w, h) { return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`; }
+function txNode(x, y, t, cls, anchor, fill) {
+  return `<text x="${x}" y="${y}" text-anchor="${anchor||'start'}" class="${cls||''}" ${fill?`fill="${fill}"`:''} dominant-baseline="middle">${escHtml(String(t))}</text>`;
+}
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escAttr(s) { return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function tt1(label) { return `<div class="tt-title">${escHtml(label)}</div>`; }
+function ttRow(k, v) { return `<div class="tt-row"><span>${escHtml(String(k))}</span><span class="tt-val">${escHtml(String(v))}</span></div>`; }
+
+// ── Color maps ─────────────────────────────────────────────────────────────
+const SEV_COLOR = {'L1 Critical':'var(--critical)','L2 Urgent':'var(--s6)','L3 High':'var(--s4)','L4 Medium':'var(--text-muted)'};
+const STATUS_COLOR = {'Working':'var(--s1)','Need More Information':'var(--s4)','Solution Provided':'var(--s2)','Call/Meeting Scheduled':'var(--s7)'};
+const AGE_COLOR = {'0–7d':'var(--s2)','8–14d':'var(--s1)','15–30d':'var(--s4)','31–60d':'var(--s6)','61–90d':'var(--serious)','>90d':'var(--critical)'};
+
+// ── Tooltip handlers (data-attribute based — avoids SVG attribute injection) ──
+function barTip(e, el) {
+  const lbl = el.dataset.l, val = el.dataset.v, extra = el.dataset.x;
+  let h = `<div class="tt-title">${lbl}</div><div class="tt-row"><span>Cases</span><span class="tt-val">${val}</span></div>`;
+  if (extra) h += `<div class="tt-row"><span>Avg Age</span><span class="tt-val">${extra}d</span></div>`;
+  showTT(e, h);
+}
+function dotTip(e, el) {
+  const lbl = el.dataset.l, age = el.dataset.a;
+  showTT(e, `<div class="tt-title">${lbl}</div><div class="tt-row"><span>Avg Age</span><span class="tt-val">${age}d</span></div>`);
+}
+function stackTip(e, el) {
+  const b = el.dataset.b, s = el.dataset.s, c = el.dataset.c, t = el.dataset.t;
+  showTT(e, `<div class="tt-title">${b}</div><div class="tt-row"><span>${s}</span><span class="tt-val">${c}</span></div><div class="tt-row"><span>Bucket total</span><span class="tt-val">${t}</span></div>`);
+}
+
+// ── Horizontal bar chart ────────────────────────────────────────────────────
+function hBarChart(container, data, opts) {
+  const W = opts.width || 500, LW = opts.labelWidth || 130;
+  const PW = W - LW - 52, pH = opts.barH || 20, gap = 6;
+  const H = data.length * (pH + gap) + 34;
+  const max = opts.maxVal || Math.max(...data.map(d => d.value), 1);
+
+  let html = `<div style="position:relative">${svgOpen(W, H)}`;
+  for (let g = 0; g <= 4; g++) {
+    const x = LW + g / 4 * PW;
+    html += `<line x1="${x}" y1="0" x2="${x}" y2="${H - 22}" class="grid-line"/>`;
+    html += txNode(x, H - 8, Math.round(max * g / 4).toLocaleString(), 'axis-tick', 'middle', 'var(--text-muted)');
+  }
+  data.forEach((d, i) => {
+    const y = i * (pH + gap);
+    const bw = Math.max(2, (d.value / max) * PW);
+    const color = d.color || 'var(--s1)';
+    html += txNode(LW - 6, y + pH / 2, d.label, 'axis-tick', 'end', 'var(--text-2)');
+    html += `<rect x="${LW}" y="${y}" width="${bw}" height="${pH}" fill="${color}" rx="4" ry="4" class="bar"
+      data-l="${escAttr(d.label)}" data-v="${d.value.toLocaleString()}" ${d.extra ? `data-x="${escAttr(d.extra)}"` : ''}
+      onmouseenter="barTip(event,this)" onmouseleave="hideTT()"/>`;
+    if (bw > 28)
+      html += `<text x="${LW+bw-4}" y="${y+pH/2}" text-anchor="end" dominant-baseline="middle" style="font-size:10px;fill:white;font-variant-numeric:tabular-nums">${d.value}</text>`;
+    else
+      html += txNode(LW + bw + 4, y + pH / 2, d.value, 'bar-label', 'start', 'var(--text-2)');
+  });
+  html += `</svg></div>`;
+  container.innerHTML = html;
+}
+
+// ── Age bucket bar ─────────────────────────────────────────────────────────
+function renderAgeBars(data) {
+  const buckets = ['0–7d','8–14d','15–30d','31–60d','61–90d','>90d'];
+  const counts = {};
+  buckets.forEach(b => counts[b] = 0);
+  data.forEach(c => { counts[c.age_bucket] = (counts[c.age_bucket] || 0) + 1; });
+  hBarChart(document.getElementById('age-bar-chart'),
+    buckets.map(b => ({label: b, value: counts[b] || 0, color: AGE_COLOR[b]})),
+    {width: 390, labelWidth: 60, barH: 24});
+}
+
+// ── Severity bar ────────────────────────────────────────────────────────────
+function renderSevBars(data) {
+  const sevs = ['L1 Critical','L2 Urgent','L3 High','L4 Medium'];
+  const counts = {};
+  data.forEach(c => { counts[c.severity] = (counts[c.severity] || 0) + 1; });
+  hBarChart(document.getElementById('sev-bar-chart'),
+    sevs.map(s => ({label: s, value: counts[s] || 0, color: SEV_COLOR[s]})),
+    {width: 390, labelWidth: 90, barH: 28});
+}
+
+// ── Product chart (count bar + avg-age dot) ─────────────────────────────────
+function renderProductChart(data) {
+  const map = {};
+  data.forEach(c => {
+    if (!map[c.product_short]) map[c.product_short] = {n: 0, ageSum: 0};
+    map[c.product_short].n++;
+    map[c.product_short].ageSum += c.age;
+  });
+  const rows = Object.entries(map)
+    .map(([k, v]) => ({label: k, value: v.n, avgAge: (v.ageSum / v.n).toFixed(1)}))
+    .sort((a, b) => b.value - a.value).slice(0, 14);
+  if (!rows.length) { document.getElementById('product-chart').innerHTML = ''; return; }
+
+  const W = 900, LW = 170, PW = 620, H = rows.length * 30 + 44, pH = 18, gap = 10;
+  const maxN = Math.max(...rows.map(r => r.value), 1);
+  const maxAge = Math.max(...rows.map(r => parseFloat(r.avgAge)), 1);
+
+  let html = `<div style="overflow-x:auto">${svgOpen(W, H)}`;
+  for (let g = 0; g <= 4; g++) {
+    const x = LW + g / 4 * PW;
+    html += `<line x1="${x}" y1="0" x2="${x}" y2="${H - 28}" class="grid-line"/>`;
+    html += txNode(x, H - 14, Math.round(maxN * g / 4), 'axis-tick', 'middle', 'var(--text-muted)');
+  }
+  rows.forEach((r, i) => {
+    const y = i * (pH + gap) + 4;
+    const bw = Math.max(2, (r.value / maxN) * PW);
+    const agePct = parseFloat(r.avgAge) / maxAge;
+    const ageColor = agePct > 0.7 ? 'var(--s6)' : agePct > 0.4 ? 'var(--s4)' : 'var(--s1)';
+    html += txNode(LW - 6, y + pH / 2, r.label, 'axis-tick', 'end', 'var(--text-2)');
+    html += `<rect x="${LW}" y="${y}" width="${bw}" height="${pH-3}" fill="var(--s1)" rx="4" ry="4" class="bar"
+      data-l="${escAttr(r.label)}" data-v="${r.value}" data-x="${escAttr(r.avgAge)}"
+      onmouseenter="barTip(event,this)" onmouseleave="hideTT()"/>`;
+    if (bw > 32) html += `<text x="${LW+bw-4}" y="${y+pH/2-1}" text-anchor="end" dominant-baseline="middle" style="font-size:10px;fill:white">${r.value}</text>`;
+    const ax = LW + agePct * PW;
+    html += `<circle cx="${ax}" cy="${y+pH/2-1}" r="5" fill="${ageColor}" stroke="var(--surface-1)" stroke-width="2"
+      data-l="${escAttr(r.label)}" data-a="${escAttr(r.avgAge)}"
+      onmouseenter="dotTip(event,this)" onmouseleave="hideTT()" style="cursor:default"/>`;
+  });
+  html += `<circle cx="${LW}" cy="${H-6}" r="5" fill="var(--s1)"/>`;
+  html += txNode(LW + 10, H - 5, 'Bar = Case Count', 'axis-tick', 'start', 'var(--text-2)');
+  html += `<circle cx="${LW+140}" cy="${H-6}" r="5" fill="var(--s4)"/>`;
+  html += txNode(LW + 150, H - 5, 'Dot = Avg Age  (yellow → orange = older)', 'axis-tick', 'start', 'var(--text-2)');
+  html += `</svg></div>`;
+  document.getElementById('product-chart').innerHTML = html;
+}
+
+// ── Stacked bar by age bucket × status ─────────────────────────────────────
+function renderStatusStacked(data) {
+  const buckets = ['0–7d','8–14d','15–30d','31–60d','61–90d','>90d'];
+  const statuses = ['Working','Need More Information','Solution Provided','Call/Meeting Scheduled'];
+  const counts = {};
+  buckets.forEach(b => { counts[b] = {}; statuses.forEach(s => counts[b][s] = 0); });
+  data.forEach(c => { if (counts[c.age_bucket]) counts[c.age_bucket][c.status] = (counts[c.age_bucket][c.status] || 0) + 1; });
+
+  const W = 440, LW = 58, PW = 340, H = buckets.length * 32 + 52, bH = 20;
+  const maxN = Math.max(...buckets.map(b => Object.values(counts[b]).reduce((a, v) => a + v, 0)), 1);
+  let html = `<div style="position:relative">${svgOpen(W, H)}`;
+  for (let g = 0; g <= 4; g++) {
+    const x = LW + g / 4 * PW;
+    html += `<line x1="${x}" y1="0" x2="${x}" y2="${H - 32}" class="grid-line"/>`;
+    html += txNode(x, H - 18, Math.round(maxN * g / 4), 'axis-tick', 'middle', 'var(--text-muted)');
+  }
+  buckets.forEach((b, i) => {
+    const y = i * 32;
+    const tot = Object.values(counts[b]).reduce((a, v) => a + v, 0);
+    html += txNode(LW - 5, y + bH / 2, b, 'axis-tick', 'end', 'var(--text-2)');
+    let x = LW;
+    statuses.forEach(s => {
+      const c = counts[b][s]; if (!c) return;
+      const w = Math.max(2, (c / maxN) * PW);
+      html += `<rect x="${x}" y="${y}" width="${w}" height="${bH}" fill="${STATUS_COLOR[s]}" class="seg"
+        data-b="${escAttr(b)}" data-s="${escAttr(s)}" data-c="${c}" data-t="${tot}"
+        onmouseenter="stackTip(event,this)" onmouseleave="hideTT()"/>`;
+      x += w + 2;
+    });
+  });
+  html += `</svg></div>`;
+  document.getElementById('status-stacked').innerHTML = html;
+  document.getElementById('status-legend').innerHTML =
+    statuses.map(s => `<div class="leg-item"><span class="leg-swatch" style="background:${STATUS_COLOR[s]}"></span>${s}</div>`).join('');
+}
+
+// ── Account bar ─────────────────────────────────────────────────────────────
+function renderAccountChart(data) {
+  const map = {};
+  data.forEach(c => { map[c.account] = (map[c.account] || 0) + 1; });
+  const rows = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 12)
+    .map(([k, v]) => ({label: k.length > 32 ? k.slice(0, 30) + '…' : k, value: v}));
+  hBarChart(document.getElementById('account-chart'), rows, {width: 420, labelWidth: 170, barH: 18});
+}
+
+// ── Engineer table ───────────────────────────────────────────────────────────
+function renderEngTable(data) {
+  const map = {};
+  data.forEach(c => {
+    const e = c.engineer;
+    if (!map[e]) map[e] = {total:0, over15:0, over30:0, ageSum:0, l1l2:0, nmi:0, sol:0, bug:0, manager:c.manager};
+    const m = map[e];
+    m.total++; m.ageSum += c.age;
+    if (c.age > 15) m.over15++;
+    if (c.age > 30) m.over30++;
+    if (c.severity === 'L1 Critical' || c.severity === 'L2 Urgent') m.l1l2++;
+    if (c.status === 'Need More Information') m.nmi++;
+    if (c.status === 'Solution Provided') m.sol++;
+    if (c.bug) m.bug++;
+  });
+  const rows = Object.entries(map)
+    .sort((a, b) => b[1].over30 - a[1].over30 || b[1].over15 - a[1].over15)
+    .map(([name, v]) => {
+      const avg = (v.ageSum / v.total).toFixed(1);
+      return `<tr>
+        <td>${escHtml(name)}</td>
+        <td>${escHtml(v.manager)}</td>
+        <td>${v.total}</td>
+        <td class="${v.over15 > 5 ? 'over' : ''}">${v.over15}</td>
+        <td class="${v.over30 > 1 ? 'over' : ''}">${v.over30}</td>
+        <td>${avg}d</td>
+        <td>${v.l1l2}</td>
+        <td class="${v.nmi > 8 ? 'over' : ''}">${v.nmi}</td>
+        <td class="${v.sol > 2 ? 'over' : ''}">${v.sol}</td>
+        <td>${v.bug}</td>
+      </tr>`;
+    }).join('');
+  document.getElementById('eng-table').innerHTML = `<table>
+    <thead><tr><th>Engineer</th><th>Manager</th><th>Total</th><th>&gt;15d</th><th>&gt;30d</th><th>Avg Age</th><th>L1/L2</th><th>NMI</th><th>Sol.Provd</th><th>Bug</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+// ── Watchlist ────────────────────────────────────────────────────────────────
+function riskScore(c) {
+  let s = c.age;
+  if (c.severity === 'L1 Critical') s += 50;
+  if (c.severity === 'L2 Urgent') s += 20;
+  if (c.status === 'Need More Information' && c.age > 14) s += 15;
+  if (c.status === 'Solution Provided' && c.age > 7) s += 30;
+  if (c.swarmed) s += 5;
+  return s;
+}
+function riskLabel(c) {
+  const s = riskScore(c);
+  if (c.severity === 'L1 Critical' && c.age > 15) return '<span class="risk-dot r-critical"></span> Critical';
+  if (c.status === 'Solution Provided' && c.age > 15) return '<span class="risk-dot r-high"></span> High';
+  if (s > 80) return '<span class="risk-dot r-critical"></span> Critical';
+  if (s > 50) return '<span class="risk-dot r-high"></span> High';
+  return '<span class="risk-dot r-med"></span> Medium';
+}
+function sevBadge(s) {
+  const cls = {'L1 Critical':'badge-l1','L2 Urgent':'badge-l2','L3 High':'badge-l3','L4 Medium':'badge-l4'}[s] || 'badge-l4';
+  return `<span class="badge ${cls}">${escHtml(s)}</span>`;
+}
+function stBadge(s) {
+  const cls = {'Need More Information':'badge-nmi','Solution Provided':'badge-sol','Working':'badge-wkng','Call/Meeting Scheduled':'badge-call'}[s] || '';
+  return `<span class="badge ${cls}">${escHtml(s)}</span>`;
+}
+function renderWatchlist(data) {
+  const watch = data.filter(c => c.age > 18 || c.severity === 'L1 Critical')
+    .sort((a, b) => riskScore(b) - riskScore(a));
+  if (!watch.length) {
+    document.getElementById('watchlist-table').innerHTML = '<p style="padding:12px;color:var(--text-muted);font-size:13px">No cases match watchlist criteria with current filters.</p>';
+    return;
+  }
+  const rows = watch.map(c => `<tr>
+    <td><code style="font-size:11px">${escHtml(c.id)}</code></td>
+    <td><b>${c.age}d</b></td>
+    <td>${sevBadge(c.severity)}</td>
+    <td>${stBadge(c.status)}</td>
+    <td>${escHtml(c.engineer)}</td>
+    <td title="${escHtml(c.account)}">${escHtml(c.account.length > 36 ? c.account.slice(0, 34) + '…' : c.account)}</td>
+    <td>${escHtml(c.product_short)}</td>
+    <td style="display:flex;align-items:center;gap:4px">${riskLabel(c)}</td>
+  </tr>`).join('');
+  document.getElementById('watchlist-table').innerHTML = `<table>
+    <thead><tr><th>Case #</th><th>Age</th><th>Severity</th><th>Status</th><th>Engineer</th><th>Account</th><th>Product</th><th>Risk</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+// ── Account × Severity heatmap ───────────────────────────────────────────────
+function renderHeat(data) {
+  const accMap = {};
+  data.forEach(c => { accMap[c.account] = (accMap[c.account] || 0) + 1; });
+  const topAccounts = Object.entries(accMap).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k]) => k);
+  const sevs = ['L1 Critical','L2 Urgent','L3 High','L4 Medium'];
+  const grid = {};
+  topAccounts.forEach(a => { grid[a] = {}; sevs.forEach(s => grid[a][s] = 0); });
+  data.forEach(c => { if (grid[c.account]) grid[c.account][c.severity]++; });
+  const maxCell = Math.max(...topAccounts.flatMap(a => sevs.map(s => grid[a][s])), 1);
+
+  const SEQ = ['#cde2fb','#9ec5f4','#6da7ec','#3987e5','#256abf','#0d366b'];
+  function cellColor(v) {
+    if (!v) return '';
+    return SEQ[Math.min(5, Math.floor(v / maxCell * 5.99))];
+  }
+  function textColor(v) {
+    if (!v) return 'var(--text-muted)';
+    return Math.floor(v / maxCell * 5.99) > 3 ? '#fff' : 'var(--text-1)';
+  }
+
+  let h = `<table><thead><tr><th>Account</th>`;
+  sevs.forEach(s => h += `<th>${escHtml(s)}</th>`);
+  h += `<th>Total</th></tr></thead><tbody>`;
+  topAccounts.forEach(a => {
+    const tot = sevs.reduce((s, sv) => s + grid[a][sv], 0);
+    h += `<tr><td title="${escHtml(a)}">${escHtml(a.length > 38 ? a.slice(0, 36) + '…' : a)}</td>`;
+    sevs.forEach(sv => {
+      const v = grid[a][sv];
+      const bg = cellColor(v);
+      h += `<td class="heat-cell" style="${bg ? `background:${bg};` : ''}color:${textColor(v)}">${v || '—'}</td>`;
+    });
+    h += `<td class="heat-cell" style="font-weight:700">${tot}</td></tr>`;
+  });
+  h += `</tbody></table>`;
+  document.getElementById('heat-table').innerHTML = h;
+}
+
+// ── KPI row ────────────────────────────────────────────────────────────────
+function renderKPIs(data) {
+  const total = data.length;
+  if (!total) { document.getElementById('kpi-row').innerHTML = ''; return; }
+  const over15 = data.filter(c => c.age > 15).length;
+  const over30 = data.filter(c => c.age > 30).length;
+  const crit = data.filter(c => c.severity === 'L1 Critical').length;
+  const nmi = data.filter(c => c.status === 'Need More Information').length;
+  const solProv = data.filter(c => c.status === 'Solution Provided').length;
+  const swarmed = data.filter(c => c.swarmed).length;
+  const bugs = data.filter(c => c.bug).length;
+  const oldest = data.reduce((a, b) => a.age > b.age ? a : b, {age: 0, account: '—'});
+  const avgAge = (data.reduce((s, c) => s + c.age, 0) / total).toFixed(1);
+
+  const kpis = [
+    {label:'Total Open Cases', value:total, sub:'All engineers'},
+    {label:'Average Age', value:avgAge + 'd', sub:'Days open'},
+    {label:'>15 Days', value:over15, sub:((over15/total*100).toFixed(0) + '% of backlog'), cls:over15>100?'warn':''},
+    {label:'>30 Days', value:over30, sub:((over30/total*100).toFixed(0) + '% of backlog'), cls:over30>20?'alert':'warn'},
+    {label:'L1 Critical', value:crit, sub:'Urgent action needed', cls:crit>0?'alert':''},
+    {label:'Need More Info', value:nmi, sub:((nmi/total*100).toFixed(0) + '% waiting on customer'), cls:'warn'},
+    {label:'Solution Provided', value:solProv, sub:'Pending closure', cls:solProv>0?'warn':''},
+    {label:'Bug/Investigation', value:bugs, sub:((bugs/total*100).toFixed(0) + '% of cases')},
+    {label:'Oldest Open Case', value:oldest.age + 'd', sub:oldest.account.length > 22 ? oldest.account.slice(0,20)+'…' : oldest.account, cls:'alert'},
+  ];
+
+  document.getElementById('kpi-row').innerHTML = kpis.map(k =>
+    `<div class="kpi ${k.cls || ''}"><div class="label">${k.label}</div><div class="value">${k.value}</div><div class="sub">${k.sub}</div></div>`
+  ).join('');
+  document.getElementById('total-shown').textContent = total;
+}
+
+// ── Filter population ────────────────────────────────────────────────────────
+function populateFilters() {
+  const managers = [...new Set(RAW.map(c => c.manager))].filter(Boolean).sort();
+  const sevs = ['L1 Critical','L2 Urgent','L3 High','L4 Medium'];
+  const prods = [...new Set(RAW.map(c => c.product_short))].filter(Boolean).sort();
+  const statuses = ['Working','Need More Information','Solution Provided','Call/Meeting Scheduled'];
+
+  function rebuild(id, items) {
+    const sel = document.getElementById(id);
+    const first = sel.options[0];
+    sel.innerHTML = '';
+    sel.appendChild(first);
+    items.forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); });
+  }
+  rebuild('f-manager', managers);
+  rebuild('f-sev', sevs);
+  rebuild('f-product', prods);
+  rebuild('f-status', statuses);
+
+  ['f-manager','f-sev','f-product','f-status'].forEach(id => {
+    // Clone to remove prior listeners
+    const old = document.getElementById(id);
+    const fresh = old.cloneNode(true);
+    old.parentNode.replaceChild(fresh, old);
+    fresh.addEventListener('change', e => {
+      if (id === 'f-manager') filters.manager = e.target.value;
+      if (id === 'f-sev') filters.sev = e.target.value;
+      if (id === 'f-product') filters.product = e.target.value;
+      if (id === 'f-status') filters.status = e.target.value;
+      renderAll();
+    });
+  });
+}
+
+// ── Render all ───────────────────────────────────────────────────────────────
+function renderAll() {
+  const data = filtered();
+  renderKPIs(data);
+  renderAgeBars(data);
+  renderSevBars(data);
+  renderProductChart(data);
+  renderStatusStacked(data);
+  renderAccountChart(data);
+  renderEngTable(data);
+  renderWatchlist(data);
+  renderHeat(data);
+}
+
+// ── Boot ─────────────────────────────────────────────────────────────────────
+const DATA_VERSION = 3; // bump when parser changes to force re-upload
+const saved = tryLoadSaved();
+if (saved && saved.cases && saved.cases.length && saved.v === DATA_VERSION) {
+  RAW = saved.cases;
+  loadedAt = new Date(saved.loadedAt);
+  initDashboard();
+} else {
+  if (saved) localStorage.removeItem('backlog_data'); // clear stale version
+  showUploadScreen();
+}
+</script>
+</body>
+</html>
