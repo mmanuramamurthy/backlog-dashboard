@@ -172,7 +172,7 @@ tr:hover td{background:var(--surface-page)}
       <select id="f-product"><option value="">All Products</option></select>
       <select id="f-status"><option value="">All Statuses</option></select>
       <button onclick="clearFilters()">Clear Filters</button>
-      <button onclick="showUploadScreen()" title="Load a new CSV export">Refresh Data</button>
+      <button onclick="fetchAndLoad()" title="Re-fetch latest cases.csv">Refresh Data</button>
       <button id="theme-btn" onclick="toggleTheme()">Dark</button>
     </div>
   </div>
@@ -921,16 +921,53 @@ function renderAll() {
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
-const DATA_VERSION = 3; // bump when parser changes to force re-upload
-const saved = tryLoadSaved();
-if (saved && saved.cases && saved.cases.length && saved.v === DATA_VERSION) {
-  RAW = saved.cases;
-  loadedAt = new Date(saved.loadedAt);
-  initDashboard();
-} else {
-  if (saved) localStorage.removeItem('backlog_data'); // clear stale version
-  showUploadScreen();
+const DATA_VERSION = 4;
+
+async function fetchAndLoad() {
+  // Show a loading state while fetching
+  document.getElementById('upload-screen').classList.add('hidden');
+  document.getElementById('dashboard').classList.add('visible');
+  document.getElementById('kpi-row').innerHTML =
+    '<div style="padding:20px;color:var(--text-muted);font-size:13px">Loading data…</div>';
+
+  try {
+    const resp = await fetch('cases.csv');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const buf = await resp.arrayBuffer();
+    const bom = new Uint8Array(buf, 0, 3);
+    let encoding = 'utf-8';
+    if (bom[0] === 0xFF && bom[1] === 0xFE) encoding = 'utf-16le';
+    else if (bom[0] === 0xFE && bom[1] === 0xFF) encoding = 'utf-16be';
+    let text = new TextDecoder(encoding).decode(buf);
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+
+    const cases = parseCSV(text);
+    if (!cases || !cases.length) throw new Error('No cases found in CSV');
+
+    RAW = cases;
+    loadedAt = new Date();
+    try {
+      localStorage.setItem('backlog_data', JSON.stringify({v: DATA_VERSION, cases: RAW, loadedAt: loadedAt.getTime()}));
+    } catch(e) {/* storage full */}
+    initDashboard();
+  } catch(err) {
+    // Fall back to upload screen if fetch fails (e.g. running locally without a server)
+    document.getElementById('dashboard').classList.remove('visible');
+    document.getElementById('upload-screen').classList.remove('hidden');
+    document.getElementById('upload-error').textContent = 'Could not load cases.csv: ' + err.message;
+    document.getElementById('upload-error').classList.add('visible');
+    const saved = tryLoadSaved();
+    if (saved && saved.cases && saved.cases.length) {
+      document.getElementById('last-loaded-note').style.display = 'block';
+      document.getElementById('last-loaded-note').innerHTML =
+        `Previously loaded <strong>${saved.cases.length} cases</strong> on ${fmtDate(new Date(saved.loadedAt))}. <br><button class="btn btn-outline" style="margin-top:10px;font-size:12px" onclick="restoreSaved()">Use last loaded data</button>`;
+    }
+  }
 }
+
+// Always fetch fresh from cases.csv (clears any stale localStorage version)
+localStorage.removeItem('backlog_data');
+fetchAndLoad();
 </script>
 </body>
 </html>
